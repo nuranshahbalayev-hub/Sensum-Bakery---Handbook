@@ -229,7 +229,7 @@ def check_theory(D):
     used = set()
     for a, b in zip(ru, az):
         qid, t = a['id'], a.get('type')
-        for f in ('topic', 'lvl', 'type', 'ans'):
+        for f in ('topic', 'les', 'lvl', 'type', 'ans'):
             if a.get(f) != b.get(f):
                 err(f'theory/{qid}: "{f}" differs RU {a.get(f)!r} vs AZ {b.get(f)!r}')
         if t not in THEORY_TYPES:
@@ -238,6 +238,8 @@ def check_theory(D):
         if a.get('lvl') not in THEORY_LEVELS:
             err(f'theory/{qid}: unknown level "{a.get("lvl")}"')
         used.add(a['topic'])
+        if 'les' in a and not any(l['id'] == a['les'] for l in D.get('lessons_ru', [])):  # the lesson the question is about
+            err(f'theory/{qid}: unknown lesson "{a["les"]}"')
         if a['topic'] not in D['ttopics_ru']:
             err(f'theory/{qid}: topic "{a["topic"]}" has no name in ttopics')
         elif a['topic'].split('-')[0] not in D['tdirs_ru']:
