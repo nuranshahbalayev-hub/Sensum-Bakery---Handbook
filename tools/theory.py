@@ -18,8 +18,13 @@ of the DATA literal in index.html: theory_ru / theory_az (questions),
 tdirs_ru / tdirs_az (directions) and ttopics_ru / ttopics_az (topics). Nothing
 else in DATA changes. Run tools/release.py afterwards.
 
+An optional column «Урок» (anywhere after the first twenty, found by its header) ties a
+question to the lesson it is about (an id of tools/lessons.json; usually of the same topic, not
+necessarily: harvesting is a question of «Обработка» told in the lesson about the farm): the app
+then asks it only once that lesson is counted. Without it a question opens with its whole topic.
+
 Question shape (the language-neutral fields are identical in RU and AZ):
-    {id, topic, lvl, type, q, opts, ans}
+    {id, topic, les?, lvl, type, q, opts, ans}
     type  one    one right option          ans = index of it
           multi  several right options     ans = sorted indexes
           order  put the options in order  ans = indexes in the right order
@@ -32,6 +37,8 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INDEX = os.path.join(ROOT, 'index.html')
+LESSONS = os.path.join(ROOT, 'tools', 'lessons.json')
+LESSON_COL = 'Урок'
 
 HEADER = ['ID', 'Код темы', 'Направление', 'Уровень', 'Тип', 'Вопрос (RU)', 'A (RU)', 'B (RU)', 'C (RU)', 'D (RU)',
           'Вопрос (AZ)', 'A (AZ)', 'B (AZ)', 'C (AZ)', 'D (AZ)', 'Ответ', 'Источник', 'Номер в экзамене', 'Статус',
@@ -157,6 +164,10 @@ def main():
         return 1
 
     topics = {text(r, 0): (text(r, 1), text(r, 2), text(r, 3)) for r in trows[1:] if text(r, 0)}
+    head = [str(h).strip() for h in qrows[0]]
+    les_col = head.index(LESSON_COL) if LESSON_COL in head else None
+    with open(LESSONS, encoding='utf-8') as f:
+        lesson_topic = {l['id']: l['topic'] for l in json.load(f)['lessons']}
     parsed = []
     seen = set()
     for row in qrows[1:]:
@@ -171,6 +182,11 @@ def main():
                 err(f'{p["id"]}: unknown topic "{p["topic"]}"')
             elif p['topic'].split('-')[0] not in dict(DIRS):
                 err(f'{p["id"]}: topic "{p["topic"]}" has no direction in DIRS')
+            les = text(row, les_col) if les_col is not None else ''
+            if les:
+                if les not in lesson_topic:
+                    err(f'{p["id"]}: unknown lesson "{les}"')
+                p['les'] = les
             for lang in ('ru', 'az'):
                 for s in [p['lang'][lang]['q']] + (p['lang'][lang]['opts'] or []):
                     if re.search(r'</?script|<!--', s, re.I):
@@ -196,7 +212,10 @@ def main():
     for lang, li in (('ru', 0), ('az', 1)):
         qs = []
         for p in parsed:
-            o = {'id': p['id'], 'topic': p['topic'], 'lvl': p['lvl'], 'type': p['type'], 'q': p['lang'][lang]['q']}
+            o = {'id': p['id'], 'topic': p['topic']}
+            if p.get('les'):
+                o['les'] = p['les']
+            o.update({'lvl': p['lvl'], 'type': p['type'], 'q': p['lang'][lang]['q']})
             if p['lang'][lang]['opts'] is not None:
                 o['opts'] = p['lang'][lang]['opts']
             o['ans'] = p['ans']
@@ -223,7 +242,8 @@ def main():
     by_type = {}
     for p in parsed:
         by_type[p['type']] = by_type.get(p['type'], 0) + 1
-    print(f'{len(parsed)} questions in {len(used)} topics: {by_type}; index.html {len(src)//1024} -> {len(out)//1024} KB')
+    print(f'{len(parsed)} questions in {len(used)} topics ({sum(1 for p in parsed if p.get("les"))} tied to a lesson): {by_type}; '
+          f'index.html {len(src)//1024} -> {len(out)//1024} KB')
     return 0
 
 

@@ -305,6 +305,14 @@ const server = http.createServer((req, res) => {
   const vqTotal = Object.values(vq.n).reduce((a, b) => a + b, 0);
   check(vq.bad.length === 0 && vqTotal > 0 && ['vcomp', 'vhas', 'vnot', 'valg', 'vstor', 'vlife'].every(g => vq.n['ru' + g] && vq.n['az' + g]),
     `vitrina questions: ${vqTotal} checked against the data in both languages, ${vq.bad.length} wrong or doubtful${vq.bad.length ? ' (' + vq.bad.slice(0, 3).join(', ') + ')' : ''}`);
+  const vEasy = await page.evaluate(() => {
+    const kinds = new Set(); let caps = 0;
+    for (let i = 0; i < 300; i++) buildQuiz(vit, 'vitrina').forEach(q => { kinds.add(q.type); if ((q.type === 'vcomp' || q.type === 'vnot') && q.opts.some(o => /^[А-ЯЁ][а-яё]/.test(o))) caps++; });
+    return { kinds: [...kinds].sort(), caps, stor: storTxt([-5, 0]) + ' | ' + storTxt([2, 5]) };
+  });
+  check(!vEasy.kinds.includes('valg') && vEasy.kinds.includes('vcomp') && vEasy.caps === 0 && vEasy.stor === 'от −5 до 0 °C | от +2 до +5 °C',
+    'vitrina test: no allergen questions, composition options in one case, storage written with real signs (' + vEasy.kinds.join(',') + ' · ' + vEasy.stor + ')');
+  check(await page.evaluate(() => drinkById.spanishice.vessel === 'Рокс 330 мл'), 'Spanish Ice Latte is served in a rocks glass, 330 ml');
   check(['has', 'without', 'both', 'same'].every(k => exs.n['ru' + k] && exs.n['az' + k]) && (exs.n.rumost || 0) + (exs.n.ruleast || 0) > 0 && (exs.n.azmost || 0) + (exs.n.azleast || 0) > 0,
     'exam-style recipe questions: every kind appears in both languages');
 
@@ -399,7 +407,7 @@ const server = http.createServer((req, res) => {
   const LESSON_TOPICS = new Set(await page.evaluate(() => LES.map(l => l.topic)));
   const noRead = await openTopics();
   /* every topic with questions has lessons now: until something is read, only the topics without any lesson (here MN-1: the recipes are generated) are open */
-  check(noRead.every(k => !LESSON_TOPICS.has(k)) && (await page.locator('#learnroot').innerText()).includes('открыто тем 0 из'), 'theory: nothing read, no theory topic is open, and the home says so');
+  check(noRead.every(k => !LESSON_TOPICS.has(k)) && (await page.locator('#learnroot').innerText()).includes('пройдено уроков 0 из'), 'theory: nothing read, no theory topic is open, and the home says so');
   /* the brand needs its lessons like every other topic */
   await page.evaluate(() => { LES.filter(l => l.topic === 'BR-1').slice(0, 5).forEach(l => { LS.read[l.id] = 1; }); });
   check(!(await openTopics()).includes('BR-1'), 'theory: five of the six brand lessons do not open BR-1');
@@ -410,7 +418,24 @@ const server = http.createServer((req, res) => {
   check(!(await openTopics()).includes('CF-1'), 'theory: one of the two lessons of a topic does not open it');
   await page.evaluate(() => { LS.read['cf-farm'] = 1; });
   check((await openTopics()).includes('CF-1') && !(await openTopics()).includes('CF-2'), 'theory: all lessons of a topic read: that topic opens, the others stay closed');
-  check(await page.evaluate(() => theoryPool().every(t => passedTopics().has(t.topic))), 'theory: the pool of the test holds questions only from open topics');
+  check(await page.evaluate(() => theoryPool().every(t => LS.read[t.les])), 'theory: the pool of the test holds only questions of counted lessons');
+  /* a question opens with its own lesson, not with its whole topic (owner, 29.11): one lesson of «Общение с гостем» opens only its questions */
+  const perLes = await page.evaluate(() => {
+    LS.read = { 'sv-first': 1 };
+    const pool = theoryPool().map(t => t.id).sort(), own = TH.filter(t => t.les === 'sv-first').map(t => t.id).sort();
+    const chk = lessonItems(LES.find(l => l.id === 'sv-first')).map(t => t.les);
+    LS.read = { 'cf-origin': 1, 'cf-farm': 1 };
+    const two = theoryPool().every(t => ['cf-origin', 'cf-farm'].includes(t.les)) && theoryPool().length === TH.filter(t => ['cf-origin', 'cf-farm'].includes(t.les)).length;
+    return { pool, own, chk, two, every: TH.every(t => t.les && LES.some(l => l.id === t.les)) };
+  });
+  check(perLes.every && perLes.own.length > 0 && JSON.stringify(perLes.pool) === JSON.stringify(perLes.own) && perLes.chk.every(x => x === 'sv-first') && perLes.two,
+    'theory: every question is tied to a lesson; a read lesson opens its questions only, and its check asks only about it (' + perLes.pool.join(',') + ')');
+  const noQ = await page.evaluate(() => { const l = LES.find(x => !TH.some(t => t.les === x.id)); LS.read = {}; L.nav = []; L.view = 'lesson'; L.lid = l.id; renderLearn();
+    const r = { id: l.id, mark: !!document.querySelector('#learnroot [data-l="lread"]'), check: !!document.querySelector('#learnroot [data-l="lcheck"]') }; L.view = 'home'; return r; });
+  check(noQ.mark && !noQ.check, 'theory: a lesson with no questions of its own keeps the plain «read» button (' + noQ.id + ')');
+  check(await page.evaluate(() => { const t = TH.find(x => x.les === 'sv-types'); const h = lessonChips({ id: t.id, q: { isTheory: true } }); return h.includes('data-v="sv-types"') && (h.match(/data-l="lesson"/g) || []).length === 1; }),
+    'theory: a wrong answer links to the one lesson the question is about');
+  await page.evaluate(() => { LS.read = { 'cf-origin': 1, 'cf-farm': 1 }; });
   await page.evaluate(() => { L.lvlAll = false; saveLearn(); renderLearn(); });
   /* the composition of the general test: 3 drinks, 2 preps, 2 vitrina, 3 theory of open topics (10 in all); the theory that is missing is made up from the recipes in turn */
   const mixComp = () => page.evaluate(() => { const qs = composeQuestions(MIX_N, true);
