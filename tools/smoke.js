@@ -124,7 +124,20 @@ const server = http.createServer((req, res) => {
   await page.click('#clr');
   check(await page.locator('#promos-drinks .promo').first().isVisible(), 'drinks: the clear button brings the promos back');
   await page.fill('#q', '');
-  await page.evaluate(() => { SPOTLIGHT[0].end = '2000-01-02'; renderDrinks(); });
+  /* two new drinks at once: a banner each, in order; a category filter keeps only the banners of its drinks */
+  const two = await page.evaluate(() => {
+    const other = drinks.find(d => d.cat !== drinks[0].cat);
+    SPOTLIGHT.splice(0, SPOTLIGHT.length, { id: drinks[0].id, start: '2000-01-01', end: '2999-12-31' }, { id: other.id, start: '2999-01-01', end: '2999-12-31' });
+    renderDrinks();
+    const ids = [...document.querySelectorAll('#spot-drinks .spot')].map(e => e.dataset.open);
+    state.cat = drinks[0].cat; renderDrinks();
+    const filtered = [...document.querySelectorAll('#spot-drinks .spot')].map(e => e.dataset.open);
+    state.cat = 'all'; renderDrinks();
+    return { ok: ids.join() === drinks[0].id + ',' + other.id && filtered.join() === drinks[0].id,
+      soon: document.querySelector(`#spot-drinks .spot[data-open="${other.id}"] .pst`).textContent.startsWith(T('spot_soon').split('{d}')[0]) };
+  });
+  check(two.ok && two.soon, 'spotlight: two entries give two banners in order, a filter keeps its own, a future start says «Старт продаж»');
+  await page.evaluate(() => { SPOTLIGHT.forEach(s => { s.end = '2000-01-02'; }); renderDrinks(); });
   check(await page.locator('#spot-drinks .spot').count() === 0, 'spotlight banner disappears after its end date');
 
   /* promo row: active ones first, inactive ones last, at three times of a weekday and on a Sunday */
