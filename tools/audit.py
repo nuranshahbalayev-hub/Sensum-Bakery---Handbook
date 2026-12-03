@@ -163,8 +163,9 @@ def check_refs(D, images):
         for x in D[key + '_ru']:
             img = x.get('img')
             if not img:
-                # vitrina cards fall back to an icon (VIT_ICON / VIT_CAT_ICON)
-                (warn if key == 'vitrina' else err)(f'{key}/{x["id"]}: no image')
+                # a card without a photo falls back to a placeholder: vitrina → VIT_ICON / VIT_CAT_ICON, a drink → its initial
+                # on .noimg.ph-drink (drinkCard); a drink without a photo also gets no «what drink is this» question (genPhoto)
+                warn(f'{key}/{x["id"]}: no image')
             elif img not in images:
                 err(f'{key}/{x["id"]}: image "{img}" missing from IMAGES')
             else:
