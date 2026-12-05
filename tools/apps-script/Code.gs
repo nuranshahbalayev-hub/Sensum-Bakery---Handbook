@@ -93,6 +93,12 @@ const LEVELS = { 'стажёр': 'trainee', 'стажер': 'trainee', 'бари
 const TESTS_WEEK = { trainee: 3, other: 3 };
 const TEST_KINDS = ['mixed', 'drinks', 'preps', 'vitrina', 'theory'];
 const DAY_LIMIT = 1;
+// v5.17 (05.12.2026): a test or exam left before the first answer, within CANCEL_SECS seconds of its start, once a Baku day, is «отменён»:
+// the row stays in «Результаты» (column Q «отменён»), but it takes no slot, no day and no exam of the month, earns nothing and sends no message.
+// A test whose app was closed reaches the sheet on the next start: column Q «да (приложение закрыто)». The app offers the free exit only when
+// ?action=me says cancel: CANCEL_SECS, so an older script is never promised it.
+const CANCEL_SECS = 10;
+const Q_ABORTED = 'да', Q_CLOSED = 'да (приложение закрыто)', Q_CANCELLED = 'отменён';
 const LESSONS_WEEK = 2;                      // lessons (counted by the app's check) that make a full week together with the tests
 const LESSON_TOTALS = { cf: 17, sv: 12, sn: 3, br: 14 };   // lessons per category = id prefix; audit.py checks it against lessons.json
 const CAT_OWLS = { cf: 3, sv: 2, sn: 1, br: 3 };           // once, for all the lessons of a category
@@ -124,7 +130,7 @@ const DAYPLAN_STEPS = ['daily', 'study', 'test'];  // «Вопрос дня», �
 const DAYPLAN_DAYS = 7;                            // how old a day may be when it arrives, and how far back the evening retries
 const KPI_DAY = { event: 'training.day', version: 1 };
 const KPI_TEST = { event: 'training.test', version: 1 };  // one test of the sheet «Результаты», sent right after it is saved (v5.15)  // optional column G of «Сотрудники»: the employee's id in the KPI system, sent as kpiId
-const SCRIPT_VERSION = 'v5.16';
+const SCRIPT_VERSION = 'v5.17';
 
 /* ---------- меню в таблице ---------- */
 
@@ -197,6 +203,10 @@ function doPost(e) {
   const secs = count_(d.secs, 24 * 3600), timeouts = count_(d.timeouts, MAX_QUESTIONS), away = count_(d.away, 1000);
   const aborted = d.aborted === true;
   const kind = KINDS.indexOf(d.kind) >= 0 ? d.kind : '';
+  /* a free exit is believed only as the app makes it: nothing answered, within the seconds (with a little slack for the send) */
+  let cancelled = aborted && d.cancelled === true && (kind === 'mixed' || kind === 'exam') && score === 0 && !mistakes.length
+    && !timeouts && !away && secs !== '' && secs <= CANCEL_SECS + 5;
+  const closed = aborted && !cancelled && d.closed === true;
 
   let duplicate = false;
   const lock = LockService.getScriptLock();
@@ -204,6 +214,7 @@ function doPost(e) {
   try {
     const sh = sheet_(SHEET_RESULTS);
     duplicate = !!(id && isDuplicate_(sh, id));
+    if (!duplicate && cancelled && cancelledOn_(sh, staff.code, dayKey_(takenAt_(d.ts)))) cancelled = false;  // once a day; a second one is a plain abort
     if (!duplicate && kind === 'exam' && results_().some(r => r.code === staff.code && r.kind === 'exam' && monthKey_(r.date) === monthKey_(takenAt_(d.ts)))) {
       return json_({ ok: false, error: 'exam_done' });
     }
@@ -216,9 +227,9 @@ function doPost(e) {
       sh.getRange(row, 14).setNumberFormat('@');  // «2:10» stays text, not a time of day
       sh.getRange(row, 1, 1, RESULT_COLS).setValues([[
         takenAt_(d.ts), staff.code, staff.name, staff.branch, cell_(scope), score, total,
-        `=IF(G${row}=0,0,F${row}/G${row})`, `=IF(Q${row}="да","нет",IF(H${row}>=PassThreshold,"да","нет"))`,
+        `=IF(G${row}=0,0,F${row}/G${row})`, `=IF(Q${row}<>"","нет",IF(H${row}>=PassThreshold,"да","нет"))`,
         cell_(mistakes.join('\n')), text_(d.lang, 5), text_(d.ver, 12), cell_(id),
-        secs === '' ? '' : mmss_(secs), timeouts, away, aborted ? 'да' : '', kind
+        secs === '' ? '' : mmss_(secs), timeouts, away, cancelled ? Q_CANCELLED : closed ? Q_CLOSED : aborted ? Q_ABORTED : '', kind
       ]]);
     }
   } finally {
@@ -245,9 +256,9 @@ function doPost(e) {
   }
 
   const passed = !aborted && score / total >= setting_('PassThreshold', 0.7);
-  if (!duplicate && (!passed || away || flag_('NotifyAll'))) {
+  if (!duplicate && !cancelled && (!passed || away || flag_('NotifyAll'))) {
     const lines = [
-      aborted ? `⛔ Тест прерван: ${pct_(score / total)}`
+      aborted ? `⛔ Тест прерван${closed ? ' (приложение закрыто, пришёл при следующем запуске)' : ''}: ${pct_(score / total)}`
         : passed ? `✅ Тест сдан: ${pct_(score / total)}` : `⚠️ Тест не сдан: ${pct_(score / total)}`,
       `${staff.name} · ${staff.branch}`,
       `${scope}: ${score} из ${total}`
@@ -264,10 +275,18 @@ function doPost(e) {
     notify_(lines.join('\n'));
   }
   /* v5.15: the result goes to the KPI system right away; a failure never touches the answer to the phone (the evening retries) */
-  if (!duplicate && id) { try { kpiTestAuto_(id); } catch (err) { console.warn('kpi test: ' + safeError_(err)); } }
+  if (!duplicate && id && !cancelled) { try { kpiTestAuto_(id); } catch (err) { console.warn('kpi test: ' + safeError_(err)); } }
   // Keep the attempt in the phone's outbox until reward processing has completed.
   if (rewardPending) return json_({ ok: false, error: 'reward_pending', saved: true });
-  return json_(Object.assign({ ok: true, xp, owls, over }, duplicate ? { duplicate: true } : {}));
+  return json_(Object.assign({ ok: true, xp, owls, over }, duplicate ? { duplicate: true } : {}, cancelled ? { cancelled: true } : {}));
+}
+
+/* a free exit of this person on this Baku day is already in «Результаты» */
+function cancelledOn_(sh, code, day) {
+  const last = sh.getLastRow();
+  if (last < 2) return false;
+  return sh.getRange(2, 1, last - 1, 17).getValues()
+    .some(r => r[0] instanceof Date && String(r[1]) === code && r[16] === Q_CANCELLED && dayKey_(r[0]) === day);
 }
 
 /* ---------- сводки по расписанию ---------- */
@@ -501,11 +520,11 @@ function results_() {
   const sh = sheet_(SHEET_RESULTS), last = sh.getLastRow();
   if (last < 2) return [];
   return sh.getRange(2, 1, last - 1, RESULT_COLS).getValues()
-    .filter(r => r[0] instanceof Date && Number(r[6]) > 0)
+    .filter(r => r[0] instanceof Date && Number(r[6]) > 0 && r[16] !== Q_CANCELLED)  // a free exit (v5.17) counts for nothing
     .map(r => ({ date: r[0], code: String(r[1]), name: String(r[2]), branch: String(r[3]), scope: String(r[4]),
       score: Number(r[5]), total: Number(r[6]), ratio: Number(r[5]) / Number(r[6]), mistakes: String(r[9] || ''),
-      id: String(r[12] || ''), away: Number(r[15]) || 0, aborted: r[16] === 'да', kind: String(r[17] || ''),
-      lang: String(r[10] || ''), ver: String(r[11] || ''), time: String(r[13] || ''), timeouts: Number(r[14]) || 0 }));
+      id: String(r[12] || ''), away: Number(r[15]) || 0, aborted: r[16] === Q_ABORTED || r[16] === Q_CLOSED, closed: r[16] === Q_CLOSED,
+      kind: String(r[17] || ''), lang: String(r[10] || ''), ver: String(r[11] || ''), time: String(r[13] || ''), timeouts: Number(r[14]) || 0 }));
 }
 
 function isDuplicate_(sh, id) {
@@ -740,7 +759,8 @@ function me_(code) {
     plan: weekPlan_(myTests, readAt, week, quota), kpi: kpiPublic_(kpiMonth_(s, month, { tests, dailies: daily, readAt: { [s.code]: readAt }, absence: absenceMap_() }, now)),
     passThreshold: setting_('PassThreshold', 0.7),
     progressProtocol: 2, progress: prog,
-    dayplan: true,  // v5.14: the app may send «План на сегодня выполнен» (action dayplan); older scripts never say it, so they never get one
+    dayplan: true,
+    cancel: CANCEL_SECS,  // v5.17: the app may offer the free exit before the first answer  // v5.14: the app may send «План на сегодня выполнен» (action dayplan); older scripts never say it, so they never get one
     board: {
       people: people.slice(0, 10).map(p => ({ name: p.name, branch: p.branch, xp: p.xp, me: p.code === s.code })),
       rank: people.findIndex(p => p.code === s.code) + 1, branches
