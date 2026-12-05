@@ -86,10 +86,11 @@ const OWLS_MONTH_CAP = 50;
 const LEVELS = { 'стажёр': 'trainee', 'стажер': 'trainee', 'бариста': 'barista', 'старший': 'senior' };
 // Ритм недели (пн–вс, время Баку). Зачётный тест один общий (kind mixed; прежние виды по разделам считаются так же); в неделю
 // TESTS_WEEK.trainee тестов, пока в столбце D листа «Сотрудники» стоит «стажёр», иначе TESTS_WEEK.other.
+// С v5.16 (05.12.2026, решение владельца) у всех 3: стажёр сдаёт столько же, сколько бариста; от роли остаются только вопросы уровня.
 // Тест от 70% (или прерванный) закрывает один слот недели; завершённый тест ниже 70% слот не закрывает, но занимает день.
 // Не больше DAY_LIMIT зачётных тестов в календарный день. «Экзамен месяца», «Повторить ошибки» (mix) и «Вопрос дня» не считаются.
 // Тест сверх квоты недели или дня сохраняется, но без XP, сов и зачёта в неделю. Приложение читает квоту отсюда (?action=me).
-const TESTS_WEEK = { trainee: 5, other: 3 };
+const TESTS_WEEK = { trainee: 3, other: 3 };
 const TEST_KINDS = ['mixed', 'drinks', 'preps', 'vitrina', 'theory'];
 const DAY_LIMIT = 1;
 const LESSONS_WEEK = 2;                      // lessons (counted by the app's check) that make a full week together with the tests
@@ -123,7 +124,7 @@ const DAYPLAN_STEPS = ['daily', 'study', 'test'];  // «Вопрос дня», �
 const DAYPLAN_DAYS = 7;                            // how old a day may be when it arrives, and how far back the evening retries
 const KPI_DAY = { event: 'training.day', version: 1 };
 const KPI_TEST = { event: 'training.test', version: 1 };  // one test of the sheet «Результаты», sent right after it is saved (v5.15)  // optional column G of «Сотрудники»: the employee's id in the KPI system, sent as kpiId
-const SCRIPT_VERSION = 'v5.15';
+const SCRIPT_VERSION = 'v5.16';
 
 /* ---------- меню в таблице ---------- */
 
