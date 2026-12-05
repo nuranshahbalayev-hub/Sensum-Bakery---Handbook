@@ -328,11 +328,11 @@ assert.strictEqual(wk.post({ id: 'w1', code: '9002', scope: 'x', kind: 'mixed', 
 // since v5.16 a trainee takes 3 tests a week, like a barista (before: 5)
 const tr = env({ notifyAll: false, now: NOW });
 tr.staff.data.push(['9004', 'Тест-4', 'Port II', 'Стажер', true], ['9010', 'Тест-10', 'Port II', 'Бариста', true]);
-for (const d of [11, 10, 9, 8]) tr.results.data.push([new Date(at(d)), '9004', 'Тест-4', 'Port II', 'x', 8, 10, '', '', '', 'ru', '1.9', 'tr' + d, '', '', '', '', 'mixed']);
+for (const d of [11, 10]) tr.results.data.push([new Date(at(d)), '9004', 'Тест-4', 'Port II', 'x', 8, 10, '', '', '', 'ru', '1.9', 'tr' + d, '', '', '', '', 'mixed']);
 for (const d of [11, 10, 9]) tr.results.data.push([new Date(at(d)), '9010', 'Тест-10', 'Port II', 'x', 8, 10, '', '', '', 'ru', '1.9', 'bs' + d, '', '', '', '', 'mixed']);
 const tr5 = tr.post({ id: 't5', code: '9004', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(6, 8) }), tr6 = tr.post({ id: 't6', code: '9004', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(5, 8) });
 const b4 = tr.post({ id: 'b4', code: '9010', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(6, 8) });
-assert.deepStrictEqual([tr5.over, tr6.over, b4.over], [true, true, true], 'a trainee\u2019s fourth test is over, as a barista\u2019s');
+assert.deepStrictEqual([tr5.over, tr6.over, b4.over], [false, true, true], 'a trainee\u2019s third test counts and the fourth is over, as a barista\u2019s');
 assert.deepStrictEqual([tr.me('9004').limits, tr.me('9004').plan.testsNeed, tr.me('9010').limits], [{ test: 3 }, 3, { test: 3 }], 'the same quota of 3 for a trainee and a barista');
 tr.staff.data[tr.staff.data.findIndex(r => r[0] === '9004')][3] = 'Бариста';
 assert.deepStrictEqual([tr.me('9004').limits, tr.me('9004').plan.testsNeed], [{ test: 3 }, 3], 'promoted: still 3 tests a week');

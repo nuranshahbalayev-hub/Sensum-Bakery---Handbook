@@ -599,6 +599,7 @@ const server = http.createServer((req, res) => {
   check(await page.locator('#learnroot [data-l="mat"]').isEnabled(), 'limit: materials and cards stay open');
   const rulesT = await page.locator('#learnroot .rules').textContent();
   check(rulesT.includes('Тестов в неделю: 3') && !rulesT.includes('новичку') && rulesT.includes('Тренировки из «Материалов»'), 'limit: the rules say 3 tests a week (no separate trainee quota since v5.16) and that practice does not count');
+  check(await page.evaluate(() => !/новичку 5|təzə işçiyə 5|5 тестов и 2 урока|5 test və 2 dərs/.test(JSON.stringify(DATA.ui))), 'limit: no text still promises a trainee 5 tests a week (3 for everyone since script v5.16)');
   await page.evaluate(() => { LS.att = []; renderLearn(); });
   ME.week = { test: 3 }; await refreshStats();
   check(await tile().isDisabled(), 'limit: the sheet’s count blocks the test even if the phone forgot its own');
