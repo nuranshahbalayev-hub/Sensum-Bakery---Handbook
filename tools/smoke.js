@@ -137,6 +137,20 @@ const server = http.createServer((req, res) => {
       soon: document.querySelector(`#spot-drinks .spot[data-open="${other.id}"] .pst`).textContent.startsWith(T('spot_soon').split('{d}')[0]) };
   });
   check(two.ok && two.soon, 'spotlight: two entries give two banners in order, a filter keeps its own, a future start says «Старт продаж»');
+  /* the first screen of «Напитки» (390×844, text size 100 %): two banners share one sideways row and a drink is in sight */
+  const first = await page.evaluate(() => {
+    document.getElementById('scrollArea').scrollTop = 0;
+    const card = document.querySelector('#v-drinks .card').getBoundingClientRect().top, bar = document.querySelector('nav.tabs').getBoundingClientRect().top;
+    return { row: document.querySelectorAll('#spot-drinks .prow.spots > .spot').length === 2, seen: bar - card,
+      all: !!document.querySelector('#catchips [data-cat="all"].on, [data-cat="all"].chip.on') };
+  });
+  check(first.row && first.seen >= 40, `drinks: two «Новинка» banners in one row, the first card is in sight without scrolling (${first.seen}px)`);
+  check(first.all, 'drinks: «Все категории» is shown as selected');
+  const a11y = await page.evaluate(() => ({ fav: document.querySelector('#grid .fav').getAttribute('aria-label') === T('nav_fav') && document.querySelector('#grid .fav').hasAttribute('aria-pressed'),
+    clr: document.getElementById('clr').getAttribute('aria-label') === T('a_clear'), theme: document.getElementById('themebtn').getAttribute('aria-pressed') !== null,
+    meta: document.querySelector('meta[name=theme-color]').content === getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() }));
+  check(a11y.fav && a11y.clr && a11y.theme, 'VoiceOver: the star, the search clear and the theme button have names and states');
+  check(a11y.meta, 'the system bar colour (theme-color) follows --bg');
   await page.evaluate(() => { SPOTLIGHT.forEach(s => { s.end = '2000-01-02'; }); renderDrinks(); });
   check(await page.locator('#spot-drinks .spot').count() === 0, 'spotlight banner disappears after its end date');
 
