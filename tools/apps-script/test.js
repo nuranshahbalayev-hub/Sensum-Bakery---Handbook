@@ -112,7 +112,7 @@ let r = t.post({ id: 'a1', code: '9002', scope: 'Напитки', score: 9, tota
 assert.strictEqual(r.ok, true); assert.strictEqual(r.xp, 90, 'old app: no kind, still XP');
 const row2 = t.results.data[1];
 assert.strictEqual(row2[1], '9002'); assert.strictEqual(row2[2], 'Тест-2'); assert.strictEqual(row2[7], '=IF(G2=0,0,F2/G2)');
-assert.strictEqual(row2[8], '=IF(Q2="да","нет",IF(H2>=PassThreshold,"да","нет"))');
+assert.strictEqual(row2[8], '=IF(Q2<>"","нет",IF(H2>=PassThreshold,"да","нет"))');
 assert.deepStrictEqual(row2.slice(13), ['', '', '', '', ''], 'older app: check columns stay blank');
 assert.deepStrictEqual(t.results.data[0].slice(13), ['Время теста', 'Время вышло', 'Выходы из приложения', 'Прерван', 'Тип'], 'headers added once'); assert.strictEqual(t.results.formats['2:2'], '@');
 assert.strictEqual(t.sent.length, 0);
@@ -176,9 +176,9 @@ const st = env({ notifyAll: true, tgError: 'Bad Request: chat not found' });
 st.post({ id: 's1', code: '9002', scope: 'Напитки', score: 9, total: 10 });
 const s1 = JSON.parse(st.api.doGet({ parameter: { action: 'status' } }).text);
 console.log('--- status ---\n' + JSON.stringify(s1));
-assert.strictEqual(s1.version, 'v5.16'); assert.strictEqual(s1.telegramToken, true); assert.strictEqual(s1.telegramChat, true);
+assert.strictEqual(s1.version, 'v5.17'); assert.strictEqual(s1.telegramToken, true); assert.strictEqual(s1.telegramChat, true);
 assert.ok(s1.lastNotifyError.includes('chat not found')); assert.ok(!JSON.stringify(s1).includes('mock-token') && !JSON.stringify(s1).includes('"42"'));
-assert.strictEqual(JSON.parse(st.api.doGet({}).text).version, 'v5.16');
+assert.strictEqual(JSON.parse(st.api.doGet({}).text).version, 'v5.17');
 assert.strictEqual(s1.kpiWebhook, false, 'status says whether a KPI webhook is set');
 const thr = env({ notifyAll: true, tgThrow: true });
 thr.post({ id: 's2', code: '9002', scope: 'Напитки', score: 9, total: 10 });
@@ -204,7 +204,7 @@ h.post({ id: 'h3', code: '9003', scope: 'Заготовки', score: 8, total: 1
 console.log('--- aborted test ---\n' + h.sent[1]);
 assert.ok(h.sent[1].startsWith('⛔ Тест прерван: 80%') && h.sent[1].includes('⏱ 1:01 · время вышло: 2 · 📵 выходы из приложения: 1'));
 assert.deepStrictEqual(h.results.data[3].slice(13), ['1:01', 2, 1, 'да', '']);
-assert.strictEqual(h.results.data[3][8], '=IF(Q4="да","нет",IF(H4>=PassThreshold,"да","нет"))', 'aborted never passes');
+assert.strictEqual(h.results.data[3][8], '=IF(Q4<>"","нет",IF(H4>=PassThreshold,"да","нет"))', 'aborted never passes');
 h.post({ id: 'h4', code: '9001', scope: 'Напитки', score: 5, total: 10, secs: -3, timeouts: 'x', away: 1.5 });
 assert.deepStrictEqual(h.results.data[4].slice(13), ['', '', '', '', ''], 'junk check values are dropped');
 h.api.dailyDigest({ triggerUid: 1 });
@@ -294,6 +294,37 @@ const old = env({ notifyAll: false, now: NOW });
 ['drinks', 'preps', 'theory', 'vitrina'].forEach((kind, i) => old.post({ id: 'o' + i, code: '9002', scope: 'x', kind, score: 10, total: 10, ts: at(4 - i, 8) }));
 assert.deepStrictEqual([old.me('9002').week, old.results.data.slice(1).map(x => x[17])], [{ test: 3 }, ['drinks', 'preps', 'theory', 'vitrina']], 'drinks, preps and theory use the quota; the fourth is over');
 assert.strictEqual(old.me('9002').plan.testsDone, 3);
+// v5.17: a free exit before the first answer (once a day) is kept as «отменён» and counts for nothing; a closed app is marked
+const ccx = env({ notifyAll: true, now: NOW });
+const ccPost = (id, o) => ccx.post(Object.assign({ id, code: '9002', scope: 'Общий тест', kind: 'mixed', score: 0, total: 10, ts: at(2, 8), secs: 3, timeouts: 0, away: 0, aborted: true, mistakes: [] }, o));
+assert.strictEqual(ccx.me('9002').cancel, 10, '?action=me offers the free exit (seconds)');
+const ccSent = ccx.sent.length;
+const cc1 = ccPost('cc1', { cancelled: true });
+assert.deepStrictEqual([cc1.ok, cc1.cancelled, cc1.xp, cc1.over, cc1.owls], [true, true, 0, false, []], 'a free exit is acknowledged as cancelled');
+assert.strictEqual(ccx.results.data.find(x => x[12] === 'cc1')[16], 'отменён', 'the row stays, marked «отменён»');
+assert.strictEqual(ccx.sent.length, ccSent, 'no message to the trainer for a free exit');
+let ccMe = ccx.me('9002');
+assert.deepStrictEqual([ccMe.week.test, ccMe.todayUsed, ccMe.plan.testsDone], [0, 0, 0], 'a free exit takes no slot and no day');
+const cc2 = ccPost('cc2', { cancelled: true, ts: at(2, 9) });
+assert.ok(!cc2.cancelled && ccx.results.data.find(x => x[12] === 'cc2')[16] === 'да', 'a second free exit the same day is a plain abort');
+assert.strictEqual(ccx.me('9002').week.test, 1, 'and that one takes a slot');
+const cc3 = ccPost('cc3', { cancelled: true, ts: at(1, 8), score: 1, mistakes: [] });
+const cc4 = ccPost('cc4', { cancelled: true, ts: at(1, 9), secs: 40 });
+const cc5 = ccPost('cc5', { cancelled: true, ts: at(0, 8), kind: 'mix' });
+assert.deepStrictEqual([cc3.cancelled, cc4.cancelled, cc5.cancelled].map(Boolean), [false, false, false], 'not believed with an answer, after the seconds, or for a retry of mistakes');
+// the exam: a free exit keeps the month's exam; the exam can be taken after it
+const cce = env({ notifyAll: false, now: NOW });
+const ce1 = cce.post({ id: 'ce1', code: '9002', scope: 'Экзамен месяца', kind: 'exam', score: 0, total: 20, ts: at(3, 8), secs: 2, aborted: true, cancelled: true, mistakes: [] });
+assert.strictEqual(ce1.cancelled, true);
+assert.strictEqual(cce.me('9002').exam, null, 'a cancelled exam is not the exam of the month');
+const ce2 = cce.post({ id: 'ce2', code: '9002', scope: 'Экзамен месяца', kind: 'exam', score: 18, total: 20, ts: at(3, 10) });
+assert.ok(ce2.ok && !ce2.error && cce.me('9002').exam.score === 18, 'the exam is taken after the free exit');
+// a test whose app was closed: aborted, marked in column Q and in the message
+const ccl = env({ notifyAll: false, now: NOW });
+ccl.post({ id: 'cl1', code: '9002', scope: 'Экзамен месяца', kind: 'exam', score: 0, total: 20, ts: at(1, 8), secs: 3, aborted: true, closed: true, mistakes: [{ q: 'q', a: 'a', c: 'c' }] });
+assert.strictEqual(ccl.results.data.find(x => x[12] === 'cl1')[16], 'да (приложение закрыто)');
+assert.ok(ccl.sent[ccl.sent.length - 1].includes('приложение закрыто'), 'the trainer sees that the app was closed');
+assert.ok(ccl.me('9002').exam && ccl.me('9002').exam.aborted === true, 'a closed exam is an aborted exam of the month');
 // a test below 70% uses no slot but takes the day; the person can take another on another day
 const lo = env({ notifyAll: false, now: NOW });
 const l1 = lo.post({ id: 'l1', code: '9002', scope: 'x', kind: 'mixed', score: 5, total: 10, ts: at(4, 8) });
@@ -328,11 +359,11 @@ assert.strictEqual(wk.post({ id: 'w1', code: '9002', scope: 'x', kind: 'mixed', 
 // since v5.16 a trainee takes 3 tests a week, like a barista (before: 5)
 const tr = env({ notifyAll: false, now: NOW });
 tr.staff.data.push(['9004', 'Тест-4', 'Port II', 'Стажер', true], ['9010', 'Тест-10', 'Port II', 'Бариста', true]);
-for (const d of [11, 10, 9, 8]) tr.results.data.push([new Date(at(d)), '9004', 'Тест-4', 'Port II', 'x', 8, 10, '', '', '', 'ru', '1.9', 'tr' + d, '', '', '', '', 'mixed']);
+for (const d of [11, 10]) tr.results.data.push([new Date(at(d)), '9004', 'Тест-4', 'Port II', 'x', 8, 10, '', '', '', 'ru', '1.9', 'tr' + d, '', '', '', '', 'mixed']);
 for (const d of [11, 10, 9]) tr.results.data.push([new Date(at(d)), '9010', 'Тест-10', 'Port II', 'x', 8, 10, '', '', '', 'ru', '1.9', 'bs' + d, '', '', '', '', 'mixed']);
 const tr5 = tr.post({ id: 't5', code: '9004', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(6, 8) }), tr6 = tr.post({ id: 't6', code: '9004', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(5, 8) });
 const b4 = tr.post({ id: 'b4', code: '9010', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(6, 8) });
-assert.deepStrictEqual([tr5.over, tr6.over, b4.over], [true, true, true], 'a trainee\u2019s fourth test is over, as a barista\u2019s');
+assert.deepStrictEqual([tr5.over, tr6.over, b4.over], [false, true, true], 'a trainee\u2019s third test counts and the fourth is over, as a barista\u2019s');
 assert.deepStrictEqual([tr.me('9004').limits, tr.me('9004').plan.testsNeed, tr.me('9010').limits], [{ test: 3 }, 3, { test: 3 }], 'the same quota of 3 for a trainee and a barista');
 tr.staff.data[tr.staff.data.findIndex(r => r[0] === '9004')][3] = 'Бариста';
 assert.deepStrictEqual([tr.me('9004').limits, tr.me('9004').plan.testsNeed], [{ test: 3 }, 3], 'promoted: still 3 tests a week');
@@ -717,7 +748,7 @@ assert.ok(/const KPI_THRESHOLD = 80;/.test(SRC) && /const KPI_CAP = 30;/.test(SR
   console.log('--- KPI webhook payload ---\n' + JSON.stringify(Object.assign({}, b, { text: '…', employees: b.employees.slice(0, 1) }), null, 1));
   assert.strictEqual(h.url, HOOK);
   assert.deepStrictEqual([b.event, b.version, b.id, b.source, b.scriptVersion, b.week, b.trial],
-    ['training.week', 1, 'sensum-learn:week:2026-11-16', 'sensum-learn', 'v5.16', { from: '2026-11-16', to: '2026-11-22', month: '2026-11' }, true]);
+    ['training.week', 1, 'sensum-learn:week:2026-11-16', 'sensum-learn', 'v5.17', { from: '2026-11-16', to: '2026-11-22', month: '2026-11' }, true]);
   assert.strictEqual(b.text, k.sent[0], 'the same text as in Telegram');
   assert.strictEqual(h.headers.Authorization, 'Bearer ' + KEY);
   assert.strictEqual(h.headers['X-Sensum-Signature'], 'sha256=' + crypto.createHmac('sha256', KEY).update(h.raw).digest('hex'), 'the signature is the HMAC of the exact body');
@@ -818,7 +849,7 @@ assert.ok(/const KPI_THRESHOLD = 80;/.test(SRC) && /const KPI_CAP = 30;/.test(SR
   const b = dp.hooks[0].body;
   console.log('--- KPI day plan payload ---\n' + JSON.stringify(b, null, 1));
   assert.deepStrictEqual([b.event, b.version, b.id, b.day, b.week, b.month, b.trial, b.scriptVersion],
-    ['training.day', 1, 'sensum-learn:day:2026-11-27:9001', DAY, '2026-11-23', '2026-11', true, 'v5.16']);
+    ['training.day', 1, 'sensum-learn:day:2026-11-27:9001', DAY, '2026-11-23', '2026-11', true, 'v5.17']);
   assert.deepStrictEqual(b.employee, { code: '9001', kpiId: null, name: 'Тест-1', branch: 'Central Park', role: 'Бариста', level: 'barista' });
   assert.deepStrictEqual([b.plan.complete, b.plan.steps, b.plan.done], [true, ['daily', 'study', 'test'], ['daily', 'study', 'test']]);
   assert.deepStrictEqual(b.facts.tests, [{ kind: 'mixed', score: 9, total: 10, percent: 90, counted: true, aborted: false }], 'only that day');
@@ -890,7 +921,7 @@ assert.ok(/const KPI_THRESHOLD = 80;/.test(SRC) && /const KPI_CAP = 30;/.test(SR
   assert.strictEqual(tests().length, 1, 'sent right away');
   const b = tests()[0].body;
   console.log('--- KPI test payload ---\n' + JSON.stringify(b, null, 1));
-  assert.deepStrictEqual([b.version, b.id, b.day, b.week, b.month, b.trial, b.scriptVersion], [1, 'sensum-learn:test:tt1', '2026-11-27', '2026-11-23', '2026-11', true, 'v5.16']);
+  assert.deepStrictEqual([b.version, b.id, b.day, b.week, b.month, b.trial, b.scriptVersion], [1, 'sensum-learn:test:tt1', '2026-11-27', '2026-11-23', '2026-11', true, 'v5.17']);
   assert.deepStrictEqual(b.employee, { code: '9001', kpiId: null, name: 'Тест-1', branch: 'Central Park', role: 'Бариста', level: 'barista' });
   assert.deepStrictEqual(b.test, { attemptId: 'tt1', kind: 'mixed', scope: 'Общий тест', score: 9, total: 10, percent: 90, passed: true, counted: true,
     overLimit: false, aborted: false, time: '1:10', timeouts: 1, away: 0, lang: 'ru', appVersion: '1.129', takenAt: new Date(NOWT - 60000).toISOString(), xp: 90,

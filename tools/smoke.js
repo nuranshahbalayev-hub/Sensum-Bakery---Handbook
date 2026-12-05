@@ -35,6 +35,12 @@ const server = http.createServer((req, res) => {
   const browser = await chromium.launch();
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const page = await ctx.newPage();
+  await page.addInitScript(() => { window.TAP_GUARD_MS = 0; });
+  /* the test of the week and the exam open with an intro (v1.140): «Начать» spends the attempt */
+  const goTest = async sel => { await page.click(sel); if (await page.locator('#learnroot [data-l="qgo"]').count()) await page.click('#learnroot [data-l="qgo"]'); };
+  /* leaving a running test asks in the bottom sheet: «Прервать» (data-abort) or «Продолжить» (data-close) */
+  const leaveTest = async () => { await page.waitForSelector('#overlay.show #sheetInner [data-abort]', { timeout: 3000 }); await page.click('#sheetInner [data-abort]'); await page.waitForTimeout(150); };
+  const stayTest = async () => { await page.waitForSelector('#overlay.show #sheetInner [data-close]', { timeout: 3000 }); await page.click('#sheetInner .lbtn[data-close]'); await page.waitForTimeout(150); };
   const errors = [], posted = [], progPosts = [], progressDb = {}, planPosts = [];
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -353,7 +359,7 @@ const server = http.createServer((req, res) => {
   await page.click('#learnroot [data-l="login"]');
   await page.waitForSelector('#learnroot .idrow', { timeout: 5000 }).catch(() => {});
   check(await page.locator('#learnroot .idrow').count() === 1, 'employee code logs in');
-  await page.click('#learnroot [data-l="quiz"]');
+  await goTest('#learnroot [data-l="quiz"]');
   for (let i = 0; i < 15 && await page.locator('#learnroot [data-l="ans"]').count(); i++) {
     await page.locator('#learnroot [data-l="ans"]').first().click();
     await page.click('#learnroot [data-l="next"]');
@@ -372,7 +378,7 @@ const server = http.createServer((req, res) => {
       document.dispatchEvent(new Event('visibilitychange'));
     }
   });
-  await page.click('#learnroot [data-l="quiz"]');
+  await goTest('#learnroot [data-l="quiz"]');
   check(await page.locator('#learnroot #qtrow').count() === 1, 'test question shows a countdown');
   /* the «new version» bar: never over a running test (a reload would abort it), back as soon as the test is over */
   await page.evaluate(() => showUpdate());
@@ -384,11 +390,11 @@ const server = http.createServer((req, res) => {
   await hideApp();
   check((await page.locator('#learnroot .fb').innerText()).includes('📵'), 'leaving the app counts the open question as wrong');
   await page.click('#learnroot [data-l="next"]');
-  page.once('dialog', d => d.dismiss());
   await page.click('nav.tabs button[data-tab="drinks"]');
+  await stayTest();
   check(await page.locator('#learnroot #qtrow').count() === 1 && posted.length === 1, 'a tab during a test asks first; «Cancel» stays in the test');
-  page.once('dialog', d => d.accept());
   await page.click('nav.tabs button[data-tab="drinks"]');
+  await leaveTest();
   await page.waitForTimeout(500);
   const ab = posted[1] || {};
   check(posted.length === 2 && ab.aborted === true && ab.timeouts === 1 && ab.away === 1 && ab.score === 0 && ab.total > 2, 'an aborted test is sent as aborted with its checks');
@@ -398,12 +404,80 @@ const server = http.createServer((req, res) => {
     '«new version» bar: hidden during a running test, shown after it, and the page scrolls clear of it');
   await page.evaluate(() => { updReady = false; syncUpd(); });
   await page.click('nav.tabs button[data-tab="learn"]');
-  await page.click('#learnroot [data-l="quiz"]');
+  await goTest('#learnroot [data-l="quiz"]');
   await page.locator('#learnroot [data-l="ans"]').first().click();
   await page.reload();
   await page.waitForTimeout(800);
   const cl = posted[2] || {};
   check(posted.length === 3 && cl.aborted === true && cl.mistakes.length + cl.score === 1, 'a test closed half-way reaches the sheet as aborted');
+  check(cl.closed === true && !cl.cancelled, 'and it says the app was closed (v1.140)');
+
+  /* v1.140: the intro before the test of the week and the exam, the exit sheet, the free exit before the first answer, the tap guard */
+  const introSheetText = async () => (await page.locator('#sheetInner').innerText());
+  await page.evaluate(() => { LS.att = []; LS.lastTest = null; saveLearn(); L.nav = []; L.view = 'home'; });
+  await page.evaluate(() => switchTab('learn'));
+  await page.waitForTimeout(200);
+  const introAtt0 = await page.evaluate(() => (LS.att || []).length);
+  await page.click('#learnroot [data-l="quiz"]');
+  const introTxt = await page.locator('#learnroot').innerText();
+  check(await page.evaluate(n => L.view === 'quizintro' && !L.qz && (LS.att || []).length === n, introAtt0) && introTxt.includes('Вопросов') && introTxt.includes('займёт попытку')
+    && await page.locator('#learnroot [data-l="qgo"]').count() === 1 && (await page.locator('#learnTitle').innerText()).includes('Тест недели'),
+    'intro: the tile opens the intro with the rules; nothing is spent yet');
+  await page.click('#learnroot [data-l="exit"]');
+  check(await page.evaluate(n => L.view === 'home' && (LS.att || []).length === n && !LS.lastTest, introAtt0), 'intro: «Не сейчас» goes back and spends nothing');
+  await goTest('#learnroot [data-l="quiz"]');
+  check(await page.evaluate(() => L.view === 'quiz' && L.qz.kind === 'mixed' && LS.att.length === 1), 'intro: «Начать» starts the counted test');
+  await page.click('#learnBack');
+  const introExitTxt = await introSheetText();
+  check(introExitTxt.includes('Прервать тест?') && introExitTxt.includes('одна попытка этой недели') && introExitTxt.includes('Продолжить') && !introExitTxt.includes('без попытки'),
+    'exit sheet: says what leaving costs; without the script\u2019s «cancel» there is no free exit');
+  await stayTest();
+  check(await page.evaluate(() => L.view === 'quiz' && !!L.qz), 'exit sheet: «Продолжить» keeps the test');
+  await page.evaluate(() => { history.back(); });
+  await page.waitForTimeout(300);
+  check(await page.locator('#overlay.show #sheetInner [data-abort]').count() === 1, 'exit sheet: the system «back» asks in the same sheet');
+  const introNPost = posted.length;
+  await leaveTest();
+  check(posted.length === introNPost + 1 && posted[introNPost].aborted === true && !posted[introNPost].cancelled && await page.evaluate(() => L.view === 'home' && LS.att.length === 1),
+    'exit sheet: «Прервать» sends the test as aborted and the attempt is spent');
+  /* the free exit (script v5.17 says cancel: 10): before the first answer, within the seconds, once a day */
+  ME.cancel = 10;
+  await page.evaluate(() => { LS.att = []; LS.lastTest = null; LS.cancelDay = null; LS.stats = null; statsBusy = false; fetchStats(); });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => renderLearn());
+  await page.click('#learnroot [data-l="quiz"]');
+  check((await page.locator('#learnroot').innerText()).includes('без потери попытки'), 'intro: with the script\u2019s «cancel» it says how to leave for free');
+  await page.click('#learnroot [data-l="qgo"]');
+  await page.click('#learnBack');
+  check((await introSheetText()).includes('Выйти без попытки'), 'free exit: offered before the first answer');
+  await leaveTest();
+  const freeX = posted[posted.length - 1];
+  check(freeX.cancelled === true && freeX.aborted === true && freeX.score === 0 && await page.evaluate(() => LS.att.length === 0 && !LS.lastTest && LS.cancelDay === bakuDay() && L.view === 'home'),
+    'free exit: sent as cancelled; the attempt and the day come back');
+  await goTest('#learnroot [data-l="quiz"]');
+  await page.click('#learnBack');
+  check(!(await introSheetText()).includes('без попытки'), 'free exit: only once a day');
+  await leaveTest();
+  await page.evaluate(() => { LS.att = []; LS.lastTest = null; LS.cancelDay = null; saveLearn(); renderLearn(); });
+  await goTest('#learnroot [data-l="quiz"]');
+  await page.locator('#learnroot [data-l="ans"]').first().click();
+  await page.click('#learnBack');
+  check(!(await introSheetText()).includes('без попытки'), 'free exit: not after an answer');
+  await leaveTest();
+  /* a tap on an answer right after the question appears (a double tap on «Начать») is ignored */
+  await page.evaluate(() => { LS.att = []; LS.lastTest = null; saveLearn(); renderLearn(); delete window.TAP_GUARD_MS; });
+  await goTest('#learnroot [data-l="quiz"]');
+  await page.locator('#learnroot [data-l="ans"]').first().click();
+  const tapEarly = await page.evaluate(() => L.qz.picked);
+  await page.waitForTimeout(450);
+  await page.locator('#learnroot [data-l="ans"]').first().click();
+  check(tapEarly === null && await page.evaluate(() => L.qz.picked !== null), 'tap guard: an answer tapped at once is ignored, a moment later it counts');
+  await page.evaluate(() => { window.TAP_GUARD_MS = 0; });
+  await page.click('#learnBack');
+  await leaveTest();
+  ME.cancel = undefined;
+  await page.evaluate(() => { LS.att = []; LS.lastTest = null; LS.cancelDay = null; LS.stats = null; statsBusy = false; fetchStats(); });
+  await page.waitForTimeout(500);
 
   /* theory: the question bank, its four kinds of question, the filters, both languages */
   const th = await page.evaluate(() => {
@@ -481,13 +555,13 @@ const server = http.createServer((req, res) => {
   await page.evaluate(() => { LES.forEach(l => { LS.read[l.id] = 1; }); LS.att = []; LS.lastTest = null; saveLearn(); renderLearn(); });
   check(await page.locator('#learnroot [data-l="scope"], #learnroot [data-l="dir"], #learnroot [data-l="topic"], #learnroot [data-l="lvl"]').count() === 0
     && await page.locator('#learnroot [data-l="quiz"]').count() === 1, 'general test: one tile «Тест недели»: no chips of sections, directions, topics or levels');
-  await page.locator('#learnroot [data-l="quiz"]').click();
+  await goTest('#learnroot [data-l="quiz"]');
   const gq = await page.evaluate(() => ({ kind: L.qz.kind, n: L.qz.qs.length, scope: L.qz.scope, th: L.qz.qs.filter(q => q.isTheory).length, att: LS.att.map(a => a.g).join() }));
   check(gq.kind === 'mixed' && gq.n === 10 && gq.scope === 'Общий тест' && gq.th === 3 && gq.att === 'test', 'general test: the tile starts one counted test of 10 questions (' + JSON.stringify(gq) + ')');
   /* each question keeps its own time: a recipe question 15 s, theory 20 / 30 / 25 s */
   check(await page.evaluate(() => { const qs = composeQuestions(MIX_N, true); return qs.every(q => qsec(q) === (q.isTheory ? ({ one: 20, multi: 30, order: 30, num: 25 })[q.tt] : 15)); }), 'general test: the time of a question follows its type (recipe 15 s, theory 20 / 30 / 25 s)');
-  page.once('dialog', d => d.accept());
   await page.click('#learnroot [data-l="exit"]');
+  await leaveTest();
   await page.waitForTimeout(300);
   const nTheoryBefore = posted.length;
   check(posted[nTheoryBefore - 1].aborted === true && posted[nTheoryBefore - 1].kind === 'mixed' && posted[nTheoryBefore - 1].total === 10, 'general test: an aborted test is sent as kind «mixed»');
@@ -548,8 +622,8 @@ const server = http.createServer((req, res) => {
   const attBefore = await page.evaluate(() => LS.att.length);
   await page.click('#learnroot [data-l="retry"]');
   check(await page.evaluate(n => L.qz.qs.length === 4 && L.qz.kind === 'mix' && LS.att.length === n && L.qz.qs.some(q => q.tt === 'num'), attBefore), 'theory: «Повторить ошибки» repeats them (number question included) and is not an attempt');
-  page.once('dialog', d => d.accept());
   await page.click('#learnroot [data-l="exit"]');
+  await leaveTest();
   await page.waitForTimeout(300);
   check(await page.evaluate(() => ['CF-06', 'CF-05', 'CF-11', 'CF-02'].every(id => boxOf(TH.find(t => t.id === id)) === 0) && boxOf(TH.find(t => t.id === 'SV-17')) === 1),
     'theory: a wrong answer sends the question back to box 0, a right one keeps its box');
@@ -561,10 +635,10 @@ const server = http.createServer((req, res) => {
   const azTitle = await page.evaluate(() => T('quiz_week_t'));
   check(azHome.includes(azTitle) && /[a-zə]/i.test(azTitle) && !/[А-Яа-яЁё]/.test(azHome) && (await page.locator('#learnroot').innerText()).includes('Sənin səviyyən: Barista'),
     'AZ: the test tile and the level panel are Azerbaijani (' + azTitle + ')');
-  await page.locator('#learnroot [data-l="quiz"]').click();
+  await goTest('#learnroot [data-l="quiz"]');
   check(await page.evaluate(() => L.qz.qs.length === 10 && L.qz.qs.every(q => !/[А-Яа-яЁё]/.test(q.text + (q.opts || []).join(' ')))), 'AZ: all ten questions of the general test are in Azerbaijani');
-  page.once('dialog', d => d.accept());
   await page.click('#learnroot [data-l="exit"]');
+  await leaveTest();
   await page.waitForTimeout(300);
   await page.click('#langbtn');
   await page.evaluate(() => { LS.att = []; LS.lastTest = null; saveLearn(); renderLearn(); });
@@ -603,9 +677,9 @@ const server = http.createServer((req, res) => {
   await refreshStats();
   check((await tile().innerText()).includes('На этой неделе: 0 / 3') && await tile().isEnabled(), 'limit: the test tile shows the tests of the week (0 / 3)');
   for (let i = 0; i < 3; i++) {
-    await tile().click();
-    page.once('dialog', d => d.accept());
+    await goTest('#learnroot [data-l="quiz"]');
     await page.click('#learnroot [data-l="exit"]');
+    await leaveTest();
     await page.waitForTimeout(250);
   }
   check(await tile().isDisabled() && (await page.locator('#learnroot .att-full').innerText()).includes('3 / 3'), 'limit: three tests (aborted ones too) use the week up; the tile locks and says why');
@@ -613,6 +687,7 @@ const server = http.createServer((req, res) => {
   check(await page.locator('#learnroot [data-l="mat"]').isEnabled(), 'limit: materials and cards stay open');
   const rulesT = await page.locator('#learnroot .rules').textContent();
   check(rulesT.includes('Тестов в неделю: 3') && !rulesT.includes('новичку') && rulesT.includes('Тренировки из «Материалов»'), 'limit: the rules say 3 tests a week (no separate trainee quota since v5.16) and that practice does not count');
+  check(await page.evaluate(() => !/новичку 5|təzə işçiyə 5|5 тестов и 2 урока|5 test və 2 dərs/.test(JSON.stringify(DATA.ui))), 'limit: no text still promises a trainee 5 tests a week (3 for everyone since script v5.16)');
   await page.evaluate(() => { LS.att = []; renderLearn(); });
   ME.week = { test: 3 }; await refreshStats();
   check(await tile().isDisabled(), 'limit: the sheet’s count blocks the test even if the phone forgot its own');
@@ -624,7 +699,7 @@ const server = http.createServer((req, res) => {
   ME.limits = { test: 3 }; await refreshStats();
   await page.evaluate(() => { LS.read = {}; renderLearn(); });  /* nothing read: no theory in the test, every question is a plain tap */
   mockOver = true;
-  await tile().click();
+  await goTest('#learnroot [data-l="quiz"]');
   for (let i = 0; i < 15 && await page.locator('#learnroot [data-l="ans"]').count(); i++) { await page.locator('#learnroot [data-l="ans"]').first().click(); await page.click('#learnroot [data-l="next"]'); }
   await page.waitForSelector('#learnroot #sendstat .badn', { timeout: 5000 }).catch(() => {});
   check((await page.locator('#learnroot #sendstat').innerText()).includes('сверх недельного лимита'), 'limit: the result says when the sheet counted it over the limit');
@@ -780,8 +855,8 @@ const server = http.createServer((req, res) => {
   /* the check takes 3 questions of this lesson's topic only (CF-8); leaving it asks first and the lesson stays unread */
   await page.click('#learnroot [data-l="lcheck"]');
   check(await page.evaluate(() => L.view === 'quiz' && L.qz.kind === 'check' && L.qz.qs.length === 3 && L.qz.qs.every(q => TH.find(t => t.id === q.id).topic === 'CF-8')), 'lesson check: «Молоко» asks 3 questions of CF-8 only');
-  page.once('dialog', d => d.accept());
   await page.click('#learnBack');
+  await leaveTest();
   await page.waitForTimeout(250);
   check(await page.evaluate(() => L.view === 'lesson' && !LS.read['cf-milk']), 'lesson check: leaving it keeps the lesson unread');
   await page.evaluate(() => { LS.read['cf-milk'] = bakuDay(); renderLearn(); });
@@ -789,8 +864,9 @@ const server = http.createServer((req, res) => {
   const lq = await page.evaluate(() => ({ view: L.view, kind: L.qz && L.qz.kind, practice: L.qz && L.qz.practice, rec: L.qz && !!L.qz.rec, topic: L.qz && [...new Set(L.qz.qs.map(q => TH.find(t => t.id === q.id).topic))], n: L.qz && L.qz.qs.length, scope: L.qz && L.qz.scope }));
   check(lq.view === 'quiz' && lq.practice === true && lq.rec === false && lq.topic.length === 1 && lq.topic[0] === 'CF-8' && lq.n >= 3 && lq.scope.includes('Молоко'), 'lesson test: a theory test of this lesson’s topic only (CF-8, ' + lq.n + ' questions)');
   check((await page.locator('#learnroot').innerText()).includes('Тренировка') || await page.locator('#learnBack').count() === 1, 'practice: the quiz screen is titled «Тренировка»');
-  page.once('dialog', d => { if (!d.message().includes('не отправляется')) fails.push('practice exit asked the wrong question: ' + d.message()); d.accept(); });
   await page.click('#learnBack');
+  if (!(await page.locator('#sheetInner').innerText()).includes('не отправляется')) fails.push('practice exit asked the wrong question');
+  await leaveTest();
   await page.waitForTimeout(250);
   check(await page.evaluate(() => L.view === 'lesson' && L.lid === 'cf-milk' && !L.qz), 'back: leaving a test started from a lesson returns to that lesson');
   await page.evaluate(() => { delete LS.read['cf-milk']; });
@@ -804,8 +880,8 @@ const server = http.createServer((req, res) => {
   await page.evaluate(() => { LS.read['sv-order'] = bakuDay(); renderLearn(); });
   await page.click('#learnroot [data-l="ltest"]');
   check(await page.evaluate(() => L.view === 'quiz' && L.qz.qs.length > 0 && L.qz.qs.every(q => TH.find(t => t.id === q.id).topic === 'SV-3')), 'lesson test: «Приём заказа» tests only the topic SV-3');
-  page.once('dialog', d => d.accept());
   await page.click('#learnBack');
+  await leaveTest();
   await page.waitForTimeout(250);
   /* a lesson of «Бренд»: its test takes only BR-1 questions */
   await page.evaluate(() => { L.nav = []; L.view = 'materials'; renderLearn(); });
@@ -816,8 +892,8 @@ const server = http.createServer((req, res) => {
   await page.evaluate(() => { LS.read['br-mission'] = bakuDay(); renderLearn(); });
   await page.click('#learnroot [data-l="ltest"]');
   check(await page.evaluate(() => L.view === 'quiz' && L.qz.practice && L.qz.qs.length > 0 && L.qz.qs.every(q => TH.find(t => t.id === q.id).topic === 'BR-1')), 'lesson test: «Миссия» tests only the topic BR-1');
-  page.once('dialog', d => d.accept());
   await page.click('#learnBack');
+  await leaveTest();
   await page.waitForTimeout(250);
   await page.evaluate(() => { delete LS.read['sv-order']; delete LS.read['br-mission']; });
   await page.evaluate(() => { L.nav = [{ view: 'home', y: 0 }]; L.view = 'materials'; renderLearn(); });
@@ -863,8 +939,8 @@ const server = http.createServer((req, res) => {
   check(await page.locator('#learnroot [data-l="cardsquiz"]').count() === 1 && (await backTxt0()).includes('Витрина'), 'vitrina cards done: a practice test is offered, «назад» returns to the deck');
   await page.click('#learnroot [data-l="cardsquiz"]');
   check(await page.evaluate(() => L.view === 'quiz' && L.qz.practice && !L.qz.rec && L.qz.qs.length > 0 && L.qz.qs.every(q => q.isVit)), 'practice: the test after vitrina cards is about the vitrina and nothing is sent');
-  page.once('dialog', d => d.accept());
   await page.click('#learnBack');
+  await leaveTest();
   await page.waitForTimeout(200);
   check(await page.evaluate(() => L.view === 'matdeck'), 'back: leaving the practice test returns to the deck it started from');
   await page.click('#learnBack');
@@ -976,9 +1052,7 @@ const server = http.createServer((req, res) => {
   await page.click('nav.tabs button[data-tab="learn"]');
   await page.evaluate(lv => { switchUser({ code: '1234', name: 'Smoke Test', branch: 'Test', level: lv }); renderLearn(); }, ME.level);
   await page.waitForTimeout(400);
-
-  page.once('dialog', d => d.accept());
-  await page.click('#learnroot [data-l="exam"]');
+  await goTest('#learnroot [data-l="exam"]');
   const ex = await page.evaluate(() => ({ n: L.qz.qs.length, kind: L.qz.kind, preps: L.qz.qs.filter(q => q.isPrep).length }));
   /* nothing read in this state is not the case here: everything is read, so the theory part is full */
   const exParts = await page.evaluate(() => { const qs = L.qz.qs; return { n: qs.length, kind: L.qz.kind, th: qs.filter(q => q.isTheory).length, vit: qs.filter(q => q.isVit).length,
@@ -1068,7 +1142,7 @@ const server = http.createServer((req, res) => {
     'rhythm: a test taken below 70% does not use a slot: the tile says it can be taken again, the strip shows a ring');
   /* one counted test a day */
   await setRhythm({ todayUsed: 1 });
-  check(!(await tile().isEnabled()) && (await page.locator('#learnroot .att-full').innerText()).includes('Сегодня зачётный тест уже сдан'), 'rhythm: a test already taken today locks the tile with the reason');
+  check(!(await tile().isEnabled()) && (await page.locator('#learnroot .att-full').innerText()).includes('Сегодня зачётный тест уже был'), 'rhythm: a test already taken today locks the tile with the reason');
   check(await page.evaluate(() => { startQuiz(); return L.view === 'home'; }), 'rhythm: startQuiz refuses on that day');
   check((await page.locator('#learnroot .plan').innerText()).includes('откроется завтра') && await page.locator('#learnroot [data-l="plan"][data-v="mat"].lbtn, #learnroot .att-full + .lbtns [data-v="mat"]').count() >= 1,
     'rhythm: the plan says the next test opens tomorrow; practice stays on offer');
@@ -1079,13 +1153,13 @@ const server = http.createServer((req, res) => {
   check(await tile().isEnabled(), 'rhythm: the next day the test opens again');
   /* starting and finishing: a test below 70% gives the slot back, the day stays taken */
   await setRhythm();
-  await tile().click();
+  await goTest('#learnroot [data-l="quiz"]');
   check(await page.evaluate(() => L.view === 'quiz' && LS.att.length === 1 && LS.att[0].g === 'test' && LS.lastTest === bakuDay()), 'rhythm: a started test takes a slot and the day');
   await playQuiz(3);
   check(await page.evaluate(() => LS.att.length === 0 && LS.lastTest === bakuDay()), 'rhythm: finished below 70%: the slot is given back, the day stays taken');
   await page.evaluate(() => { L.nav = []; L.view = 'home'; renderLearn(); });
   await setRhythm();
-  await tile().click();
+  await goTest('#learnroot [data-l="quiz"]');
   await playQuiz(9);
   check(await page.evaluate(() => LS.att.length === 1), 'rhythm: finished from 70%: the slot stays used');
   /* the strip: counted tests, a retry ring, lessons also from this phone */
