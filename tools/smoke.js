@@ -464,13 +464,42 @@ const server = http.createServer((req, res) => {
   await page.click('#learnBack');
   check(!(await introSheetText()).includes('без попытки'), 'free exit: not after an answer');
   await leaveTest();
-  /* a tap on an answer right after the question appears (a double tap on «Начать») is ignored */
+  /* the sheet follows what happens under it, and «Выйти без попытки» checks again (QA 05.12: the time ran out under the open sheet,
+     it still offered the free exit, and the phone gave the attempt back while the script counted it) */
+  const freshTest = async () => { await page.evaluate(() => { LS.att = []; LS.lastTest = null; LS.cancelDay = null; saveLearn(); renderLearn(); }); await goTest('#learnroot [data-l="quiz"]'); await page.click('#learnBack'); };
+  await freshTest();
+  const fx0 = (await introSheetText()).includes('Выйти без попытки');
+  await page.evaluate(() => { L.qz.deadline = Date.now() - 1; });
+  await page.waitForTimeout(500);
+  const fxTxt = await introSheetText(), fxN = posted.length;
+  await leaveTest();
+  const fx = posted[fxN] || {};
+  check(fx0 && !fxTxt.includes('без попытки') && fxTxt.includes('одна попытка этой недели') && fx.aborted === true && !fx.cancelled && fx.timeouts === 1
+    && await page.evaluate(() => LS.att.length === 1 && LS.lastTest === bakuDay() && LS.cancelDay !== bakuDay()),
+    'free exit: the time running out under the open sheet turns it into «Прервать»; nothing comes back');
+  await freshTest();
+  await hideApp();
+  const hxTxt = await introSheetText(), hxN = posted.length;
+  await leaveTest();
+  check(!hxTxt.includes('без попытки') && (posted[hxN] || {}).away === 1 && !(posted[hxN] || {}).cancelled, 'free exit: leaving the app under the open sheet ends it');
+  await freshTest();
+  await page.evaluate(() => { L.qz.t0 -= 11000; });
+  await page.waitForTimeout(500);
+  const sxTxt = await introSheetText(), sxN = posted.length;
+  await leaveTest();
+  check(!sxTxt.includes('без попытки') && sxTxt.includes('Прервать') && !(posted[sxN] || {}).cancelled, 'free exit: when its seconds run out the open sheet says what leaving costs');
+  /* a double tap on the tile does not land on «Начать»; a tap on an answer right after the question appears is ignored */
   await page.evaluate(() => { LS.att = []; LS.lastTest = null; saveLearn(); renderLearn(); delete window.TAP_GUARD_MS; });
-  await goTest('#learnroot [data-l="quiz"]');
+  await page.click('#learnroot [data-l="quiz"]');
+  await page.click('#learnroot [data-l="qgo"]');
+  const dblTap = await page.evaluate(() => L.view === 'quizintro' && !L.qz && LS.att.length === 0);
+  await page.waitForTimeout(450);
+  await page.click('#learnroot [data-l="qgo"]');
   await page.locator('#learnroot [data-l="ans"]').first().click();
   const tapEarly = await page.evaluate(() => L.qz.picked);
   await page.waitForTimeout(450);
   await page.locator('#learnroot [data-l="ans"]').first().click();
+  check(dblTap, 'tap guard: a double tap on the tile stays on the intro');
   check(tapEarly === null && await page.evaluate(() => L.qz.picked !== null), 'tap guard: an answer tapped at once is ignored, a moment later it counts');
   await page.evaluate(() => { window.TAP_GUARD_MS = 0; });
   await page.click('#learnBack');
@@ -1151,6 +1180,15 @@ const server = http.createServer((req, res) => {
   check(!(await tile().isEnabled()), 'rhythm: this phone remembers the test of today even when the stats are old');
   await page.evaluate(() => { LS.lastTest = bakuDay(Date.now() - 864e5); renderLearn(); });
   check(await tile().isEnabled(), 'rhythm: the next day the test opens again');
+  /* the day taken while the intro is open (another phone, a stats refresh): the intro says why and starts nothing */
+  await page.evaluate(() => { LS.lastTest = null; saveLearn(); renderLearn(); });
+  await page.click('#learnroot [data-l="quiz"]');
+  await page.evaluate(() => { LS.lastTest = bakuDay(); saveLearn(); });
+  await page.click('#learnroot [data-l="qgo"]');
+  check(await page.evaluate(() => L.view === 'quizintro' && !L.qz) && (await page.locator('#learnroot').innerText()).includes('уже был')
+    && await page.locator('#learnroot [data-l="qgo"]').count() === 0, 'intro: a day taken meanwhile is explained and nothing starts');
+  await page.click('#learnroot [data-l="exit"]');
+  await page.evaluate(() => { LS.lastTest = null; saveLearn(); renderLearn(); });
   /* starting and finishing: a test below 70% gives the slot back, the day stays taken */
   await setRhythm();
   await goTest('#learnroot [data-l="quiz"]');

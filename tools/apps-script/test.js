@@ -312,6 +312,17 @@ const cc3 = ccPost('cc3', { cancelled: true, ts: at(1, 8), score: 1, mistakes: [
 const cc4 = ccPost('cc4', { cancelled: true, ts: at(1, 9), secs: 40 });
 const cc5 = ccPost('cc5', { cancelled: true, ts: at(0, 8), kind: 'mix' });
 assert.deepStrictEqual([cc3.cancelled, cc4.cancelled, cc5.cancelled].map(Boolean), [false, false, false], 'not believed with an answer, after the seconds, or for a retry of mistakes');
+// app v1.140 could send «cancelled» after the time ran out (or the app was left) under the open exit sheet (QA 05.12): each stays a plain abort
+const ccf = env({ notifyAll: false, now: NOW });
+const cfm = [{ q: 'q', a: 'x', c: 'c' }];
+[['cf1', { timeouts: 1, mistakes: cfm, secs: 17 }], ['cf2', { away: 1, mistakes: cfm }], ['cf3', { mistakes: cfm }], ['cf4', { secs: undefined }]].forEach(([id, o], k) => {
+  const f = ccf.post(Object.assign({ id, code: '9002', scope: 'Общий тест', kind: 'mixed', score: 0, total: 10, ts: at(k + 1, 8), secs: 3, timeouts: 0, away: 0, aborted: true, mistakes: [], cancelled: true }, o));
+  assert.ok(f.ok && !f.cancelled && ccf.results.data.find(x => x[12] === id)[16] === 'да', id + ': a forged free exit is a plain abort');
+});
+assert.strictEqual(ccf.me('9002').week.test, 3, 'and they take the slots of the week (the 4th is over the quota)');
+const cfe = env({ notifyAll: false, now: NOW });
+cfe.post({ id: 'cfe', code: '9002', scope: 'Экзамен месяца', kind: 'exam', score: 0, total: 20, ts: at(1, 8), secs: 17, timeouts: 1, aborted: true, cancelled: true, mistakes: cfm });
+assert.ok(cfe.me('9002').exam && cfe.me('9002').exam.aborted === true, 'an exam «cancelled» after a timeout is the aborted exam of the month');
 // the exam: a free exit keeps the month's exam; the exam can be taken after it
 const cce = env({ notifyAll: false, now: NOW });
 const ce1 = cce.post({ id: 'ce1', code: '9002', scope: 'Экзамен месяца', kind: 'exam', score: 0, total: 20, ts: at(3, 8), secs: 2, aborted: true, cancelled: true, mistakes: [] });
