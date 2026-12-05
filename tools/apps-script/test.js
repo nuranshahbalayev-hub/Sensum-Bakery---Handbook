@@ -176,9 +176,9 @@ const st = env({ notifyAll: true, tgError: 'Bad Request: chat not found' });
 st.post({ id: 's1', code: '9002', scope: 'Напитки', score: 9, total: 10 });
 const s1 = JSON.parse(st.api.doGet({ parameter: { action: 'status' } }).text);
 console.log('--- status ---\n' + JSON.stringify(s1));
-assert.strictEqual(s1.version, 'v5.15'); assert.strictEqual(s1.telegramToken, true); assert.strictEqual(s1.telegramChat, true);
+assert.strictEqual(s1.version, 'v5.16'); assert.strictEqual(s1.telegramToken, true); assert.strictEqual(s1.telegramChat, true);
 assert.ok(s1.lastNotifyError.includes('chat not found')); assert.ok(!JSON.stringify(s1).includes('mock-token') && !JSON.stringify(s1).includes('"42"'));
-assert.strictEqual(JSON.parse(st.api.doGet({}).text).version, 'v5.15');
+assert.strictEqual(JSON.parse(st.api.doGet({}).text).version, 'v5.16');
 assert.strictEqual(s1.kpiWebhook, false, 'status says whether a KPI webhook is set');
 const thr = env({ notifyAll: true, tgThrow: true });
 thr.post({ id: 's2', code: '9002', scope: 'Напитки', score: 9, total: 10 });
@@ -325,17 +325,17 @@ const wk = env({ notifyAll: false, now: NOW });
 for (const d of [8, 9, 10, 11]) wk.results.data.push([new Date(at(d)), '9002', 'Тест-2', 'White City', 'x', 10, 10, '', '', '', 'ru', '1.9', 'w' + d, '', '', '', '', 'mixed']);
 assert.strictEqual(wk.me('9002').week.test, 0, 'last week\u2019s tests are not counted');
 assert.strictEqual(wk.post({ id: 'w1', code: '9002', scope: 'x', kind: 'mixed', score: 10, total: 10, ts: at(0, 8) }).over, false, 'a new week starts from zero');
-// a trainee takes 5 tests a week; a promotion in the sheet makes it 3
+// since v5.16 a trainee takes 3 tests a week, like a barista (before: 5)
 const tr = env({ notifyAll: false, now: NOW });
 tr.staff.data.push(['9004', 'Тест-4', 'Port II', 'Стажер', true], ['9010', 'Тест-10', 'Port II', 'Бариста', true]);
 for (const d of [11, 10, 9, 8]) tr.results.data.push([new Date(at(d)), '9004', 'Тест-4', 'Port II', 'x', 8, 10, '', '', '', 'ru', '1.9', 'tr' + d, '', '', '', '', 'mixed']);
 for (const d of [11, 10, 9]) tr.results.data.push([new Date(at(d)), '9010', 'Тест-10', 'Port II', 'x', 8, 10, '', '', '', 'ru', '1.9', 'bs' + d, '', '', '', '', 'mixed']);
 const tr5 = tr.post({ id: 't5', code: '9004', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(6, 8) }), tr6 = tr.post({ id: 't6', code: '9004', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(5, 8) });
 const b4 = tr.post({ id: 'b4', code: '9010', scope: 'x', kind: 'mixed', score: 8, total: 10, ts: at(6, 8) });
-assert.deepStrictEqual([tr5.over, tr6.over, b4.over], [false, true, true], 'a trainee\u2019s fifth test counts and the sixth is over; a barista\u2019s fourth is over');
-assert.deepStrictEqual([tr.me('9004').limits, tr.me('9004').plan.testsNeed, tr.me('9010').limits], [{ test: 5 }, 5, { test: 3 }], 'the quota follows the role in the sheet');
+assert.deepStrictEqual([tr5.over, tr6.over, b4.over], [true, true, true], 'a trainee\u2019s fourth test is over, as a barista\u2019s');
+assert.deepStrictEqual([tr.me('9004').limits, tr.me('9004').plan.testsNeed, tr.me('9010').limits], [{ test: 3 }, 3, { test: 3 }], 'the same quota of 3 for a trainee and a barista');
 tr.staff.data[tr.staff.data.findIndex(r => r[0] === '9004')][3] = 'Бариста';
-assert.deepStrictEqual([tr.me('9004').limits, tr.me('9004').plan.testsNeed], [{ test: 3 }, 3], 'promoted: 3 tests a week');
+assert.deepStrictEqual([tr.me('9004').limits, tr.me('9004').plan.testsNeed], [{ test: 3 }, 3], 'promoted: still 3 tests a week');
 const tz = env({ notifyAll: false, now: NOW });
 tz.staff.data.push(['9011', 'Тест-11', 'Port II', '', true]);
 assert.deepStrictEqual(tz.me('9011').limits, { test: 3 }, 'an empty role: the usual 3');
@@ -646,12 +646,12 @@ const k4 = kenv(); kfill(k4);
 k4.sheets['Отсутствия'] = makeSheet([['Код', 'С', 'По'], ['9002', '2026-09-28', '2026-11-02']]);
 k4.api.kpiMonths();
 assert.ok(!byCode(kRows(k4), '9002'), 'away for the whole month: not scored, nothing to lose');
-// a trainee's week needs 7 steps (5 tests and 2 lessons), so the same 3 tests are worth less
+// a trainee's week needs 5 steps (3 tests and 2 lessons), like a barista's (v5.16; it was 7)
 const ktr = kenv(); kfill(ktr);
 ktr.staff.data.push(['9012', 'Тест-12', 'Port II', 'Стажёр', true, '']);
 kweeks(ktr, '9012', 3, 0, MON, { gapx: '2026-10-28' }); krow(ktr, '9012', '2026-10-21', 'exam', 18, 20);
 ktr.api.kpiMonths();
-assert.deepStrictEqual(byCode(kRows(ktr), '9012').slice(4, 8), [66, 43, 100, 100], 'a trainee: 3 of 7 steps = 43% for the weeks, 66% in all');
+assert.deepStrictEqual(byCode(kRows(ktr), '9012').slice(4, 8), [76, 60, 100, 100], 'a trainee: 3 of 5 steps = 60% for the weeks, 76% in all');
 // the message on the 1st: the trial says nothing is lost; the names and the percents are for the trainer only
 const m1 = kenv({ now: Date.parse('2026-11-01T17:00:00Z') }); kfill(m1);
 m1.api.dailyDigest({ triggerUid: 1 });
@@ -717,7 +717,7 @@ assert.ok(/const KPI_THRESHOLD = 80;/.test(SRC) && /const KPI_CAP = 30;/.test(SR
   console.log('--- KPI webhook payload ---\n' + JSON.stringify(Object.assign({}, b, { text: '…', employees: b.employees.slice(0, 1) }), null, 1));
   assert.strictEqual(h.url, HOOK);
   assert.deepStrictEqual([b.event, b.version, b.id, b.source, b.scriptVersion, b.week, b.trial],
-    ['training.week', 1, 'sensum-learn:week:2026-11-16', 'sensum-learn', 'v5.15', { from: '2026-11-16', to: '2026-11-22', month: '2026-11' }, true]);
+    ['training.week', 1, 'sensum-learn:week:2026-11-16', 'sensum-learn', 'v5.16', { from: '2026-11-16', to: '2026-11-22', month: '2026-11' }, true]);
   assert.strictEqual(b.text, k.sent[0], 'the same text as in Telegram');
   assert.strictEqual(h.headers.Authorization, 'Bearer ' + KEY);
   assert.strictEqual(h.headers['X-Sensum-Signature'], 'sha256=' + crypto.createHmac('sha256', KEY).update(h.raw).digest('hex'), 'the signature is the HMAC of the exact body');
@@ -734,7 +734,7 @@ assert.ok(/const KPI_THRESHOLD = 80;/.test(SRC) && /const KPI_CAP = 30;/.test(SR
   assert.strictEqual(p1.xp, 270 + 50 + 20, '3 counted tests of 9 (the 4th is over) + «Вопрос дня» 3/3 (30 + 20) and 2/3 (20)');
   assert.deepStrictEqual([p2.tests.done, p2.tests.belowLine, p2.tests.avgScore, p2.fullWeek, p2.kpiId], [1, 1, 65, false, null]);
   assert.deepStrictEqual([p3.tests.taken, p3.tests.avgScore, p3.absentDays], [0, null, 4]);
-  assert.deepStrictEqual([p4.level, p4.tests.need, p4.tests.aborted, p4.tests.avgScore, p4.startedOn], ['trainee', 5, 1, 0, '2026-11-10'], 'an aborted test counts as 0');
+  assert.deepStrictEqual([p4.level, p4.tests.need, p4.tests.aborted, p4.tests.avgScore, p4.startedOn], ['trainee', 3, 1, 0, '2026-11-10'], 'an aborted test counts as 0; a trainee needs 3 tests');
   assert.deepStrictEqual([p1.kpiMonth.month, p1.kpiMonth.state, typeof p1.kpiMonth.pct], ['2026-11', 'trial', 'number']);
   assert.deepStrictEqual(b.summary, { staff: 4, tested: 3, fullWeek: 1, tests: 7, avgScore: 67, owls: 1 }, 'average of the tests that count: 3 × 90%, 50%, 80%, aborted 0%');
   assert.deepStrictEqual(b.branches.map(x => [x.branch, x.staff, x.tested, x.avgScore]), [['Central Park', 1, 1, 90], ['Port II', 2, 1, 0], ['White City', 1, 1, 65]]);
@@ -818,7 +818,7 @@ assert.ok(/const KPI_THRESHOLD = 80;/.test(SRC) && /const KPI_CAP = 30;/.test(SR
   const b = dp.hooks[0].body;
   console.log('--- KPI day plan payload ---\n' + JSON.stringify(b, null, 1));
   assert.deepStrictEqual([b.event, b.version, b.id, b.day, b.week, b.month, b.trial, b.scriptVersion],
-    ['training.day', 1, 'sensum-learn:day:2026-11-27:9001', DAY, '2026-11-23', '2026-11', true, 'v5.15']);
+    ['training.day', 1, 'sensum-learn:day:2026-11-27:9001', DAY, '2026-11-23', '2026-11', true, 'v5.16']);
   assert.deepStrictEqual(b.employee, { code: '9001', kpiId: null, name: 'Тест-1', branch: 'Central Park', role: 'Бариста', level: 'barista' });
   assert.deepStrictEqual([b.plan.complete, b.plan.steps, b.plan.done], [true, ['daily', 'study', 'test'], ['daily', 'study', 'test']]);
   assert.deepStrictEqual(b.facts.tests, [{ kind: 'mixed', score: 9, total: 10, percent: 90, counted: true, aborted: false }], 'only that day');
@@ -890,7 +890,7 @@ assert.ok(/const KPI_THRESHOLD = 80;/.test(SRC) && /const KPI_CAP = 30;/.test(SR
   assert.strictEqual(tests().length, 1, 'sent right away');
   const b = tests()[0].body;
   console.log('--- KPI test payload ---\n' + JSON.stringify(b, null, 1));
-  assert.deepStrictEqual([b.version, b.id, b.day, b.week, b.month, b.trial, b.scriptVersion], [1, 'sensum-learn:test:tt1', '2026-11-27', '2026-11-23', '2026-11', true, 'v5.15']);
+  assert.deepStrictEqual([b.version, b.id, b.day, b.week, b.month, b.trial, b.scriptVersion], [1, 'sensum-learn:test:tt1', '2026-11-27', '2026-11-23', '2026-11', true, 'v5.16']);
   assert.deepStrictEqual(b.employee, { code: '9001', kpiId: null, name: 'Тест-1', branch: 'Central Park', role: 'Бариста', level: 'barista' });
   assert.deepStrictEqual(b.test, { attemptId: 'tt1', kind: 'mixed', scope: 'Общий тест', score: 9, total: 10, percent: 90, passed: true, counted: true,
     overLimit: false, aborted: false, time: '1:10', timeouts: 1, away: 0, lang: 'ru', appVersion: '1.129', takenAt: new Date(NOWT - 60000).toISOString(), xp: 90,

@@ -73,7 +73,7 @@ def verify(raw_body: bytes, header: str, secret: str) -> bool:
   "sentAt": "2026-11-23T06:00:04.000Z",
   "week": { "from": "2026-11-16", "to": "2026-11-22", "month": "2026-11" },
   "trial": true,
-  "rules": { "testsPerWeek": { "trainee": 5, "other": 3 }, "lessonsPerWeek": 2, "passPercent": 70, "kpiThreshold": 80, "kpiCap": 30 },
+  "rules": { "testsPerWeek": { "trainee": 3, "other": 3 }, "lessonsPerWeek": 2, "passPercent": 70, "kpiThreshold": 80, "kpiCap": 30 },
   "summary": { "staff": 15, "tested": 11, "fullWeek": 6, "tests": 38, "avgScore": 81, "owls": 9 },
   "branches": [
     { "branch": "Central Park", "staff": 5, "tested": 4, "fullWeek": 2, "tests": 13, "avgScore": 84, "owls": 3 }
@@ -132,7 +132,7 @@ def verify(raw_body: bytes, header: str, secret: str) -> bool:
 | `kpiId` | строка или `null` | ID сотрудника в KPI-системе: столбец G «ID в KPI-системе» листа «Сотрудники», если тренинг-менеджер его заполнил. **Сопоставлять лучше по нему**, иначе по `code`. |
 | `name`, `branch`, `role` | строка | Имя, филиал и должность, как в листе. |
 | `level` | строка или `null` | `trainee` (стажёр), `barista`, `senior` или `null`. |
-| `tests.done` / `tests.need` | число | Зачётные тесты недели (от 70%, по одному в день) и норма: 3, у стажёра 5. `done` не больше `need`. |
+| `tests.done` / `tests.need` | число | Зачётные тесты недели (от 70%, по одному в день) и норма: 3 (у стажёра тоже 3 с версии скрипта v5.16; до неё было 5). `done` не больше `need`. |
 | `tests.taken` | число | Сколько зачётных тестов пройдено всего, включая слабые и сверх нормы. |
 | `tests.belowLine` | число | Завершены ниже 70% (не засчитаны). |
 | `tests.overLimit` | число | Сверх нормы недели или второй за день (не засчитаны). |
