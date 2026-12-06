@@ -197,7 +197,7 @@ const server = http.createServer((req, res) => {
     return t;
   };
   const vr = await vitSheet();
-  check(['220 г', 'от +2 до +5 °C', '48 часов', '290 ккал', '~3,5 г'].every(s => vr.includes(s)), 'vitrina card: weight, storage, shelf life, nutrition (RU)');
+  check(['218 г', 'от +2 до +5 °C', '48 часов', '316 ккал', '~4,4 г'].every(s => vr.includes(s)), 'vitrina card: weight, storage, shelf life, nutrition (RU)');
   /* the vitrina promos give way to a search too, and a search of one tab does not hide the other tab's promos */
   check(await page.locator('#promos-vit .promo').first().isVisible(), 'vitrina: the promos show without a search');
   await page.fill('#q', 'zzzz');
@@ -255,7 +255,7 @@ const server = http.createServer((req, res) => {
   await page.click('nav.tabs button[data-tab="preps"]');
   check(!/[А-Яа-яЁё]/.test(await page.getAttribute('#q', 'placeholder')), 'AZ: search placeholder has no Russian');
   const va = await vitSheet();
-  check(['Çəki', '220 q', '2°C ilə 5°C arasında', '48 saat', '290 kkal'].every(s => va.includes(s)) && !/[А-Яа-яЁё]/.test(va), 'AZ: vitrina card facts are Azerbaijani');
+  check(['Çəki', '218 q', '2°C ilə 5°C arasında', '48 saat', '316 kkal'].every(s => va.includes(s)) && !/[А-Яа-яЁё]/.test(va), 'AZ: vitrina card facts are Azerbaijani');
   await page.click('#langbtn');
 
   const gen = await page.evaluate(() => {
