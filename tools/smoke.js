@@ -286,6 +286,11 @@ const server = http.createServer((req, res) => {
   const exs = await page.evaluate(() => {
     const out = { n: {}, bad: [] }, NEW = ['has', 'without', 'both', 'most', 'least', 'same'];
     const exact = (d, k) => d.ing.some(([n]) => n.toLowerCase() === k);
+    /* «has it under another name» (the tester's own rule, not the app's): a shared core word of 4+ letters, cut to 5, or «su»; kind words (сироп, соус…) do not count.
+       A wrong option must not have the ingredient even under another name («Горячая вода» in Ginger Tea and «Вода (93–94 °C)» in V60, 09.12) */
+    const KW = ['сироп', 'соус', 'паудер', 'пюре', 'сок', 'крем', 'основа', 'siropu', 'sousu', 'paudəri', 'püresi', 'şirəsi', 'krem', 'əsas'];
+    const stems = n => (n.toLowerCase().replace(/\(.*?\)/g, ' ').match(/[a-zа-яёəıöüçşğ]+/gi) || []).filter(w => (w.length >= 4 || w === 'su') && !KW.includes(w)).map(w => w.slice(0, 5));
+    const kin = (d, k) => d.ing.some(([n]) => { const a = n.toLowerCase(); if (a === k || a.includes(k) || k.includes(a)) return true; const s = stems(k); return stems(a).some(w => s.includes(w)); });
     const dose = (d, k, u) => { for (const [n, qq] of d.ing) if (n.toLowerCase() === k) { const p = parseQ(qq); if (p && p.u === u) return p.n; } return null; };
     for (const lang of ['ru', 'az']) {
       setLang(lang); L.scope = 'drinks'; L.cat = 'all';
@@ -296,15 +301,24 @@ const server = http.createServer((req, res) => {
         const ds = q.opts.map(o => by[o]), right = by[q.correct], m = q.meta || {};
         const wrong = ds.filter(d => d !== right);
         let ok = ds.every(Boolean) && !!right && wrong.length === 3 && !!q.explain && !/undefined|NaN/.test(q.text + q.explain);
-        if (ok && q.type === 'has') ok = exact(right, m.k) && wrong.every(d => !exact(d, m.k));
-        if (ok && q.type === 'without') ok = !exact(right, m.k) && wrong.every(d => exact(d, m.k));
-        if (ok && q.type === 'both') ok = exact(right, m.ka) && exact(right, m.kb) && wrong.every(d => !(exact(d, m.ka) && exact(d, m.kb)));
+        if (ok && q.type === 'has') ok = exact(right, m.k) && wrong.every(d => !kin(d, m.k));
+        if (ok && q.type === 'without') ok = !kin(right, m.k) && wrong.every(d => exact(d, m.k));
+        if (ok && q.type === 'both') ok = exact(right, m.ka) && exact(right, m.kb) && wrong.every(d => !(kin(d, m.ka) && kin(d, m.kb)));
         if (ok && (q.type === 'most' || q.type === 'least')) {
           const rv = dose(right, m.k, m.u), more = q.type === 'most';
           ok = rv !== null && wrong.every(d => { const v = dose(d, m.k, m.u); return v !== null && (more ? v < rv : v > rv) && Math.abs(v - rv) / Math.max(v, rv) >= 0.1; });
         }
         if (ok && q.type === 'same') ok = dose(right, m.k, m.u) === m.v && wrong.every(d => { const v = dose(d, m.k, m.u); return v !== null && v !== m.v; });
+        if (ok && /^(вода|su)\b|\s(вода|su)\b/i.test(m.k || m.ka || '') ) ok = false;  /* no question across recipes about water */
         if (!ok) out.bad.push(lang + ':' + q.type + ':' + q.id);
+      }
+      /* a dose or composition question never picks an ingredient the recipe has twice, told apart only by a note in brackets (caramel syrup: «Вода (карамель)», 09.12) */
+      const base = n => n.toLowerCase().replace(/\s*\(.*$/, '').trim();
+      for (let i = 0; i < 40; i++) for (const q of buildQuiz(trainable(preps), 'preps')) {
+        const x = preps.find(p => p.id === q.id); if (!x) continue;
+        const n = q.type === 'dose' ? (q.meta || {}).ing : q.type === 'comp' ? q.correct : null; if (!n) continue;
+        out.n[lang + 'prep' + q.type] = (out.n[lang + 'prep' + q.type] || 0) + 1;
+        if (x.ing.filter(([m]) => base(m) === base(n)).length > 1) out.bad.push(lang + ':prep' + q.type + ':' + q.id + ':' + n);
       }
     }
     setLang('ru');
@@ -315,7 +329,10 @@ const server = http.createServer((req, res) => {
   /* the vitrina: every generated question is checked against the data, in both languages */
   const vq = await page.evaluate(() => {
     const out = { n: {}, bad: [] };
-    const has = (x, k) => { const t = x.desc.toLowerCase(), a = k.toLowerCase(), w = (a.match(/[a-zа-яёəıöüçşğ]+/i) || [''])[0]; return t.includes(a) || (w.length > 3 && t.includes(w)); };
+    /* «has it»: the name, its first word, or (the tester's own rule) a shared core word anywhere in the composition, brackets too; cream cheese has three names */
+    const KW = ['сироп', 'соус', 'паудер', 'пюре', 'сок', 'крем', 'основа', 'siropu', 'sousu', 'paudəri', 'püresi', 'şirəsi', 'krem', 'əsas'];
+    const stems = n => { const t = n.toLowerCase(), o = (t.match(/[a-zа-яёəıöüçşğ]+/gi) || []).filter(w => (w.length >= 4 || w === 'su') && !KW.includes(w)).map(w => w.slice(0, 5)); if (/творожн|крем-сыр|cremett|krem pendir/.test(t)) o.push('#cc'); return o; };
+    const has = (x, k) => { const t = x.desc.toLowerCase(), a = k.toLowerCase(), w = (a.match(/[a-zа-яёəıöüçşğ]+/i) || [''])[0]; if (t.includes(a) || (w.length > 3 && t.includes(w))) return true; const s = stems(x.desc); return stems(k).some(v => s.includes(v)); };
     for (const lang of ['ru', 'az']) {
       setLang(lang);
       for (const x of vit) for (let rep = 0; rep < 8; rep++) for (const g of ['vcomp', 'vhas', 'vnot', 'valg', 'vstor', 'vlife']) {
